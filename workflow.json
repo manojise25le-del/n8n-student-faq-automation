@@ -1,0 +1,533 @@
+{
+  "name": "Assignment-2: Student FAQ Intelligent Automation (Ollama)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Assignment-2: Student FAQ Automation (CO4 / L4)\n\n1. **Webhook** receives structured JSON (`POST /webhook/student-faq`).\n2. **Validate Input** checks schema + pre-screens sensitive/human-request keywords.\n3. **Input Valid?** (IF) rejects malformed payloads with HTTP `400`.\n4. **Call Local Ollama** posts to `http://127.0.0.1:11434/api/generate` (`format: \"json\"`, `stream: false`).\n   - Docker users: switch URL to `http://host.docker.internal:11434/api/generate`.\n5. **Parse & Validate Output** strictly validates JSON schema + applies deterministic escalation rules (threshold `0.75`).\n6. **Route Decision** (Switch) routes to Auto Respond (`200`), Human Escalation (`200`), or Model Error Fallback (`502`).\n\n_Fictional/anonymized data only — Northbridge Fictional University._",
+        "height": 290,
+        "width": 560,
+        "color": 4
+      },
+      "id": "node-sticky-note",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "student-faq",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook",
+      "name": "Webhook (Student FAQ)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        440
+      ],
+      "webhookId": "a3c7e2f1-5b9d-4d8e-9a4b-studentfaq001"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Validate incoming webhook payload & pre-screen for deterministic escalation flags.\n// All demo data in this workflow is strictly fictional/anonymized.\nconst item = $input.first();\nconst rawRoot = item && item.json !== undefined ? item.json : null;\n\nconst receivedAt = new Date().toISOString();\nconst startMs = Date.now();\n\n// n8n Webhook node places JSON payload under .body; fall back to root for manual node tests.\nconst isWebhookEnvelope =\n  rawRoot !== null &&\n  typeof rawRoot === 'object' &&\n  !Array.isArray(rawRoot) &&\n  Object.prototype.hasOwnProperty.call(rawRoot, 'body');\n\nconst body = isWebhookEnvelope ? rawRoot.body : rawRoot;\nconst errors = [];\n\nif (body === null || typeof body !== 'object' || Array.isArray(body)) {\n  errors.push('Request body must be a valid JSON object.');\n}\n\nconst safeBody =\n  body !== null && typeof body === 'object' && !Array.isArray(body) ? body : {};\n\nconst rawRequestId = safeBody.request_id;\nconst requestId =\n  typeof rawRequestId === 'string' && rawRequestId.trim().length > 0 && rawRequestId.trim().length <= 64\n    ? rawRequestId.trim()\n    : 'REQ-ANON-' + String(startMs).slice(-6);\n\nconst rawStudentId = safeBody.student_id;\nconst studentId =\n  typeof rawStudentId === 'string' && rawStudentId.trim().length > 0 && rawStudentId.trim().length <= 64\n    ? rawStudentId.trim()\n    : 'STU-ANON-UNKNOWN';\n\nconst rawChannel = safeBody.channel;\nconst allowedChannels = ['portal', 'email', 'webchat', 'mobile', 'api'];\nconst channel =\n  typeof rawChannel === 'string' && allowedChannels.includes(rawChannel.trim().toLowerCase())\n    ? rawChannel.trim().toLowerCase()\n    : 'portal';\n\nconst DEFAULT_MODEL = 'llama3.2';\nconst rawModel = safeBody.model;\nlet ollamaModel = DEFAULT_MODEL;\nif (rawModel !== undefined && rawModel !== null && rawModel !== '') {\n  if (typeof rawModel === 'string' && /^[a-zA-Z0-9._:/-]{1,80}$/.test(rawModel.trim())) {\n    ollamaModel = rawModel.trim();\n  } else {\n    errors.push('Field \"model\" must be a valid Ollama model identifier.');\n  }\n}\n\nconst rawQuestion = safeBody.question;\nlet question = '';\nif (typeof rawQuestion !== 'string') {\n  errors.push('Field \"question\" is required and must be a string.');\n} else {\n  question = rawQuestion.replace(/\\u0000/g, '').trim();\n  if (question.length < 3) {\n    errors.push('Field \"question\" must contain at least 3 non-whitespace characters.');\n  } else if (question.length > 2000) {\n    errors.push('Field \"question\" must not exceed 2000 characters.');\n  } else if (!/[a-zA-Z0-9]/.test(question)) {\n    errors.push('Field \"question\" must contain readable alphanumeric text.');\n  }\n}\n\nif (rawRequestId !== undefined && typeof rawRequestId !== 'string') {\n  errors.push('Field \"request_id\" must be a string if provided.');\n}\nif (rawStudentId !== undefined && typeof rawStudentId !== 'string') {\n  errors.push('Field \"student_id\" must be a string if provided.');\n}\n\n// Deterministic safety & escalation phrase screening (cannot be overridden by the LLM).\nconst sensitivePatterns = [\n  { tag: 'mental_health', re: /\\b(self[- ]?harm|suicid\\w*|depress\\w*|panic attack|mental health crisis|hurt myself)\\b/i },\n  { tag: 'harassment_safety', re: /\\b(harass\\w*|bully\\w*|assault|threat\\w*|unsafe|abuse|discriminat\\w*)\\b/i },\n  { tag: 'credentials_pii', re: /\\b(password|passcode|otp|ssn|social security|credit card|bank account|cvv|pin number|aadhaar)\\b/i },\n  { tag: 'legal_dispute', re: /\\b(lawyer|lawsuit|legal action|court|sue|complaint|ombudsman|plagiarism appeal|expulsion)\\b/i },\n  { tag: 'financial_exception', re: /\\b(refund|fee waiver|scholarship appeal|emergency loan|billing dispute|overcharged)\\b/i },\n  { tag: 'grade_appeal', re: /\\b(grade appeal|re-?evaluat\\w*|unfair grading|exam malpractice|cheating report)\\b/i },\n  { tag: 'medical_accommodation', re: /\\b(medical certificate|disability accommodation|hospitalized|chronic illness)\\b/i }\n];\n\nconst humanRequestPatterns = [\n  { tag: 'explicit_human', re: /\\b(speak to|talk to|connect me to|need|want|transfer to)\\s+(a\\s+)?(real\\s+)?(human|person|agent|advisor|counsell?or|staff|officer|representative|admin)\\b/i },\n  { tag: 'escalate_keyword', re: /\\b(escalate|human support|human review|live agent|support ticket)\\b/i }\n];\n\nconst matchedSensitiveTags = [];\nconst matchedHumanTags = [];\n\nif (question.length > 0) {\n  for (const rule of sensitivePatterns) {\n    if (rule.re.test(question)) matchedSensitiveTags.push(rule.tag);\n  }\n  for (const rule of humanRequestPatterns) {\n    if (rule.re.test(question)) matchedHumanTags.push(rule.tag);\n  }\n}\n\nconst systemPrompt = [\n  'You are an automated Student FAQ assistant for Northbridge Fictional University (fictional demo campus).',\n  'Answer ONLY using the fictional campus FAQ facts below. Do not invent policies, deadlines, or fees.',\n  'If the question is outside these facts, vague, ambiguous, sensitive, or requests a human, lower confidence and set needs_human to true.',\n  '',\n  'FICTIONAL CAMPUS FAQ KNOWLEDGE BASE:',\n  '- Library hours: Mon-Fri 08:00-22:00; Sat-Sun 09:00-18:00; Exam Week 07:00-00:00 (24/7 quiet pod in Wing B).',\n  '- Campus Wi-Fi: SSID \"CampusNet-Demo\". Sign in with fictional campus ID and reset password ONLY via self-service kiosk at IT Desk (Room 104); never share passwords.',\n  '- Exam timetable: Published 3 weeks before finals on the Student Portal under Academics > Exam Schedule.',\n  '- ID card replacement: Visit Student Services (Block A, Room 12), Mon-Fri 09:00-16:30; fictional replacement fee is $10.',\n  '- Course add/drop deadline: End of Week 2 of each semester via Student Portal > Registration.',\n  '- Campus shuttle: Runs every 15 minutes from 07:30 to 21:30 between North Gate, Library, and Hostel Zone.',\n  '- Transcripts: Official PDF transcript requests take 3 business days via Registrar > Documents.',\n  '',\n  'PRIORITY GUIDELINES:',\n  '- \"low\": routine informational FAQ directly answered by the knowledge base above (including exam week library hours, Wi-Fi name, shuttle times, ID card, transcripts).',\n  '- \"medium\": general follow-up or minor non-urgent issue not fully covered by the FAQ.',\n  '- \"high\": service outage, urgent dispute, financial exception, grade appeal, or issue needing human staff attention.',\n  '- \"urgent\": safety threat, harassment, legal action, or mental health crisis.',\n  '',\n  'STRICT OUTPUT FORMAT: Respond with ONLY a single valid JSON object (no markdown fences, no extra prose) containing exactly these keys:',\n  '{',\n  '  \"category\": \"academics\" | \"library\" | \"it_support\" | \"admissions\" | \"campus_services\" | \"finance\" | \"wellbeing\" | \"policy\" | \"other\",',\n  '  \"confidence\": number between 0.0 and 1.0,',\n  '  \"answer\": \"concise helpful student-facing answer or safe escalation note\",',\n  '  \"summary\": \"one-sentence summary of the question\",',\n  '  \"priority\": \"low\" | \"medium\" | \"high\" | \"urgent\",',\n  '  \"needs_human\": boolean,',\n  '  \"reasoning\": \"one short sentence explaining category and confidence\"',\n  '}'\n].join('\\n');\n\nconst userPrompt = [\n  'Classify and answer this fictional student FAQ request.',\n  'Request ID: ' + requestId,\n  'Channel: ' + channel,\n  'Question: ' + question,\n  '',\n  'Return strictly valid JSON only.'\n].join('\\n');\n\nreturn [\n  {\n    json: {\n      input_valid: errors.length === 0,\n      validation_errors: errors,\n      request_id: requestId,\n      student_id: studentId,\n      channel,\n      question,\n      ollama_model: ollamaModel,\n      received_at: receivedAt,\n      started_ms: startMs,\n      pre_flags: {\n        sensitive_match: matchedSensitiveTags.length > 0,\n        sensitive_tags: matchedSensitiveTags,\n        human_request_match: matchedHumanTags.length > 0,\n        human_request_tags: matchedHumanTags\n      },\n      system_prompt: systemPrompt,\n      prompt: userPrompt\n    }\n  }\n];\n"
+      },
+      "id": "node-validate-input",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-input-valid",
+              "leftValue": "={{ $json.input_valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-valid-input",
+      "name": "Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Build structured 400 JSON response for malformed webhook payloads.\nconst d = $input.first().json;\nreturn [\n  {\n    json: {\n      workflow: 'student-faq-ollama-v1',\n      request_id: d.request_id,\n      student_id: d.student_id,\n      channel: d.channel,\n      timestamp: new Date().toISOString(),\n      status: 'error',\n      route: 'validation_error',\n      action: 'fix_request_payload',\n      validation_ok: false,\n      ai_output: null,\n      routing: {\n        decision: 'rejected_invalid_input',\n        reasons: ['malformed_input_payload'],\n        confidence_threshold: 0.75,\n        escalation_team: null,\n        matched_flags: d.pre_flags || { sensitive_tags: [], human_request_tags: [] }\n      },\n      response_message: 'Your request could not be processed because the JSON payload is invalid. Please provide a non-empty \"question\" string.',\n      errors: d.validation_errors || ['Invalid request payload.'],\n      meta: {\n        model: d.ollama_model || 'llama3.2',\n        duration_ms: Math.max(0, Date.now() - (d.started_ms || Date.now())),\n        fictional_data_notice: 'Testing uses fictional/anonymized data only.'\n      }\n    }\n  }\n];\n"
+      },
+      "id": "node-build-input-error",
+      "name": "Build Input Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-input-error",
+      "name": "Respond Input Error (400)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $json.ollama_model, prompt: $json.prompt, system: $json.system_prompt, format: 'json', stream: false, options: { temperature: 0.1, num_predict: 350 } }) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-http-ollama",
+      "name": "Call Local Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        380
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Parse & strictly validate the Ollama response, then apply deterministic routing rules.\nconst CONFIDENCE_THRESHOLD = 0.75;\nconst ALLOWED_CATEGORIES = [\n  'academics',\n  'library',\n  'it_support',\n  'admissions',\n  'campus_services',\n  'finance',\n  'wellbeing',\n  'policy',\n  'other'\n];\nconst SENSITIVE_CATEGORIES = ['wellbeing', 'finance', 'policy'];\nconst ALLOWED_PRIORITIES = ['low', 'medium', 'high', 'urgent'];\n\nconst ctx = $('Validate Input').first().json;\nconst httpRes = $input.first().json || {};\nconst durationMs = Math.max(0, Date.now() - (ctx.started_ms || Date.now()));\n\nconst errors = [];\n\nfunction buildTeam(category, sensitiveTags) {\n  if (sensitiveTags.includes('mental_health') || category === 'wellbeing') {\n    return 'Student Care & Counseling Team';\n  }\n  if (sensitiveTags.includes('harassment_safety') || sensitiveTags.includes('legal_dispute') || category === 'policy') {\n    return 'Student Affairs & Compliance';\n  }\n  if (sensitiveTags.includes('financial_exception') || category === 'finance') {\n    return 'Financial Aid Office';\n  }\n  if (sensitiveTags.includes('credentials_pii') || category === 'it_support') {\n    return 'IT Helpdesk Tier-2';\n  }\n  if (sensitiveTags.includes('grade_appeal') || sensitiveTags.includes('medical_accommodation') || category === 'academics') {\n    return 'Academic Advising Desk';\n  }\n  return 'Student Support Desk';\n}\n\n// 1. Detect Ollama transport / HTTP errors cleanly.\nif (httpRes.error) {\n  const errMsg = typeof httpRes.error === 'string'\n    ? httpRes.error\n    : (httpRes.error.message || JSON.stringify(httpRes.error));\n  errors.push('Ollama API request failed: ' + errMsg);\n}\n\nconst statusCode = typeof httpRes.statusCode === 'number' ? httpRes.statusCode : 200;\nif (statusCode >= 400) {\n  errors.push('Ollama API returned HTTP status ' + statusCode + '.');\n}\n\nconst rawModelText = typeof httpRes.response === 'string' ? httpRes.response.trim() : '';\nif (errors.length === 0 && rawModelText.length === 0) {\n  errors.push('Ollama API returned an empty or missing \"response\" field.');\n}\n\n// 2. Parse JSON (tolerating optional markdown code fences around a JSON object).\nlet parsed = null;\nif (errors.length === 0) {\n  let candidate = rawModelText;\n  const fenceMatch = candidate.match(/^```(?:json)?\\s*([\\s\\S]*?)\\s*```$/i);\n  if (fenceMatch) {\n    candidate = fenceMatch[1].trim();\n  }\n  try {\n    parsed = JSON.parse(candidate);\n  } catch (e) {\n    errors.push('Model response was not valid JSON: ' + e.message);\n  }\n}\n\nif (errors.length === 0 && (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))) {\n  errors.push('Parsed model response must be a JSON object.');\n}\n\n// 3. Validate required structured fields and value domains.\nlet aiOutput = null;\nif (errors.length === 0) {\n  const category = typeof parsed.category === 'string' ? parsed.category.trim().toLowerCase() : '';\n  if (!ALLOWED_CATEGORIES.includes(category)) {\n    errors.push('Invalid or missing \"category\". Allowed: ' + ALLOWED_CATEGORIES.join(', '));\n  }\n\n  const confidence = parsed.confidence;\n  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {\n    errors.push('Invalid or missing \"confidence\". Must be a finite number between 0 and 1.');\n  }\n\n  const answer = typeof parsed.answer === 'string' ? parsed.answer.trim() : '';\n  if (answer.length === 0) {\n    errors.push('Invalid or missing \"answer\". Must be a non-empty string.');\n  }\n\n  const summary = typeof parsed.summary === 'string' ? parsed.summary.trim() : '';\n  if (summary.length === 0) {\n    errors.push('Invalid or missing \"summary\". Must be a non-empty string.');\n  }\n\n  const priority = typeof parsed.priority === 'string' ? parsed.priority.trim().toLowerCase() : '';\n  if (!ALLOWED_PRIORITIES.includes(priority)) {\n    errors.push('Invalid or missing \"priority\". Allowed: ' + ALLOWED_PRIORITIES.join(', '));\n  }\n\n  const needsHuman = parsed.needs_human;\n  if (typeof needsHuman !== 'boolean') {\n    errors.push('Invalid or missing \"needs_human\". Must be a boolean.');\n  }\n\n  const reasoning = typeof parsed.reasoning === 'string' ? parsed.reasoning.trim() : '';\n\n  if (errors.length === 0) {\n    aiOutput = {\n      category,\n      confidence: Math.round(confidence * 1000) / 1000,\n      answer,\n      summary,\n      priority,\n      needs_human: needsHuman,\n      reasoning\n    };\n  }\n}\n\n// 4. Route malformed/failed model responses safely to fallback escalation.\nconst sensitiveTags = (ctx.pre_flags && Array.isArray(ctx.pre_flags.sensitive_tags))\n  ? ctx.pre_flags.sensitive_tags\n  : [];\nconst humanRequestTags = (ctx.pre_flags && Array.isArray(ctx.pre_flags.human_request_tags))\n  ? ctx.pre_flags.human_request_tags\n  : [];\n\nif (errors.length > 0 || aiOutput === null) {\n  return [\n    {\n      json: {\n        request_id: ctx.request_id,\n        student_id: ctx.student_id,\n        channel: ctx.channel,\n        ollama_model: ctx.ollama_model,\n        duration_ms: durationMs,\n        validation_ok: false,\n        route: 'model_error_fallback',\n        escalation_reasons: ['malformed_or_unavailable_model_output'],\n        escalation_team: 'Student Support Desk',\n        confidence_threshold: CONFIDENCE_THRESHOLD,\n        matched_flags: { sensitive_tags: sensitiveTags, human_request_tags: humanRequestTags },\n        ai_output: null,\n        errors\n      }\n    }\n  ];\n}\n\n// 5. Apply deterministic routing rules (safety checks ALWAYS override model confidence).\nconst escalationReasons = [];\nconst answerSensitiveRegex = /\\b(password|ssn|credit card|self[- ]?harm|lawyer|lawsuit)\\b/i;\n\nif (ctx.pre_flags && ctx.pre_flags.sensitive_match) {\n  escalationReasons.push('sensitive_topic_keyword');\n}\nif (SENSITIVE_CATEGORIES.includes(aiOutput.category)) {\n  escalationReasons.push('sensitive_category:' + aiOutput.category);\n}\nif (answerSensitiveRegex.test(aiOutput.answer)) {\n  escalationReasons.push('sensitive_content_in_answer');\n}\nif (ctx.pre_flags && ctx.pre_flags.human_request_match) {\n  escalationReasons.push('explicit_human_request');\n}\nif (aiOutput.needs_human === true) {\n  escalationReasons.push('model_flagged_needs_human');\n}\nif (aiOutput.priority === 'high' || aiOutput.priority === 'urgent') {\n  escalationReasons.push('elevated_priority:' + aiOutput.priority);\n}\nif (aiOutput.confidence < CONFIDENCE_THRESHOLD) {\n  escalationReasons.push('low_confidence:' + aiOutput.confidence + '<' + CONFIDENCE_THRESHOLD);\n}\nif (aiOutput.category === 'other') {\n  escalationReasons.push('uncategorized_question');\n}\n\nconst route = escalationReasons.length > 0 ? 'human_escalation' : 'auto_respond';\nconst escalationTeam = route === 'human_escalation' ? buildTeam(aiOutput.category, sensitiveTags) : null;\n\nreturn [\n  {\n    json: {\n      request_id: ctx.request_id,\n      student_id: ctx.student_id,\n      channel: ctx.channel,\n      ollama_model: ctx.ollama_model,\n      duration_ms: durationMs,\n      validation_ok: true,\n      route,\n      escalation_reasons: escalationReasons,\n      escalation_team: escalationTeam,\n      confidence_threshold: CONFIDENCE_THRESHOLD,\n      matched_flags: { sensitive_tags: sensitiveTags, human_request_tags: humanRequestTags },\n      ai_output: aiOutput,\n      errors: []\n    }\n  }\n];\n"
+      },
+      "id": "node-parse-validate",
+      "name": "Parse & Validate Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-auto-respond",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "auto_respond",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "auto_respond"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-human-escalation",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "human_escalation",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "human_escalation"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "rule-model-error",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "model_error_fallback",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "model_error_fallback"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "node-switch-route",
+      "name": "Route Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1460,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Build structured 200 JSON response for safe, high-confidence automatic replies.\nconst d = $input.first().json;\nreturn [\n  {\n    json: {\n      workflow: 'student-faq-ollama-v1',\n      request_id: d.request_id,\n      student_id: d.student_id,\n      channel: d.channel,\n      timestamp: new Date().toISOString(),\n      status: 'ok',\n      route: 'auto_respond',\n      action: 'auto_respond',\n      validation_ok: true,\n      ai_output: d.ai_output,\n      routing: {\n        decision: 'auto_respond',\n        reasons: ['validated_output', 'safe_category', 'confidence_above_threshold'],\n        confidence_threshold: d.confidence_threshold,\n        escalation_team: null,\n        matched_flags: d.matched_flags\n      },\n      response_message: d.ai_output.answer,\n      errors: [],\n      meta: {\n        model: d.ollama_model,\n        duration_ms: d.duration_ms,\n        fictional_data_notice: 'Testing uses fictional/anonymized data only.'\n      }\n    }\n  }\n];\n"
+      },
+      "id": "node-build-auto",
+      "name": "Build Auto Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-auto",
+      "name": "Respond Auto (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Build structured 200 JSON response for deterministic human escalation.\nconst d = $input.first().json;\nconst team = d.escalation_team || 'Student Support Desk';\nconst reasons = Array.isArray(d.escalation_reasons) ? d.escalation_reasons : ['manual_review_required'];\nreturn [\n  {\n    json: {\n      workflow: 'student-faq-ollama-v1',\n      request_id: d.request_id,\n      student_id: d.student_id,\n      channel: d.channel,\n      timestamp: new Date().toISOString(),\n      status: 'escalated',\n      route: 'human_escalation',\n      action: 'escalate_to_human',\n      validation_ok: d.validation_ok,\n      ai_output: d.ai_output,\n      routing: {\n        decision: 'human_escalation',\n        reasons,\n        confidence_threshold: d.confidence_threshold,\n        escalation_team: team,\n        matched_flags: d.matched_flags\n      },\n      response_message: 'Your request has been escalated to ' + team + ' for human review (ref: ' + d.request_id + '). An advisor will follow up with you shortly.',\n      errors: d.errors || [],\n      meta: {\n        model: d.ollama_model,\n        duration_ms: d.duration_ms,\n        fictional_data_notice: 'Testing uses fictional/anonymized data only.'\n      }\n    }\n  }\n];\n"
+      },
+      "id": "node-build-escalation",
+      "name": "Build Escalation Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-escalation",
+      "name": "Respond Escalation (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Build structured 502 JSON response when Ollama is unreachable or returns malformed output.\nconst d = $input.first().json || {};\nconst reqId = d.request_id || 'REQ-UNKNOWN';\nreturn [\n  {\n    json: {\n      workflow: 'student-faq-ollama-v1',\n      request_id: reqId,\n      student_id: d.student_id || 'STU-ANON-UNKNOWN',\n      channel: d.channel || 'portal',\n      timestamp: new Date().toISOString(),\n      status: 'error',\n      route: 'model_error_fallback',\n      action: 'escalate_to_human',\n      validation_ok: false,\n      ai_output: null,\n      routing: {\n        decision: 'human_escalation_on_model_error',\n        reasons: d.escalation_reasons || ['malformed_or_unavailable_model_output'],\n        confidence_threshold: d.confidence_threshold || 0.75,\n        escalation_team: 'Student Support Desk',\n        matched_flags: d.matched_flags || { sensitive_tags: [], human_request_tags: [] }\n      },\n      response_message: 'Automated processing could not safely validate a response. Your request has been queued for the Student Support Desk (ref: ' + reqId + ').',\n      errors: d.errors && d.errors.length > 0 ? d.errors : ['Unexpected routing fallback triggered.'],\n      meta: {\n        model: d.ollama_model || 'llama3.2',\n        duration_ms: d.duration_ms || 0,\n        fictional_data_notice: 'Testing uses fictional/anonymized data only.'\n      }\n    }\n  }\n];\n"
+      },
+      "id": "node-build-model-error",
+      "name": "Build Model Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 502,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "node-respond-model-error",
+      "name": "Respond Model Error (502)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        560
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook (Student FAQ)": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Input Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Valid?": {
+      "main": [
+        [
+          {
+            "node": "Call Local Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Input Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Input Error Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Input Error (400)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Local Ollama": {
+      "main": [
+        [
+          {
+            "node": "Parse & Validate Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Validate Output": {
+      "main": [
+        [
+          {
+            "node": "Route Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Decision": {
+      "main": [
+        [
+          {
+            "node": "Build Auto Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Escalation Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Model Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Model Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Auto Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Auto (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Escalation Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Escalation (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Model Error Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Model Error (502)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1f2e3d4c-5b6a-4789-8012-assignment2v01",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

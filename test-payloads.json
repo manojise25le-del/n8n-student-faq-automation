@@ -1,0 +1,92 @@
+{
+  "description": "Fictional/anonymized test payloads for Assignment-2 Student FAQ n8n workflow (Northbridge Fictional University).",
+  "endpoint": "http://localhost:5678/webhook/student-faq",
+  "webhook_test_endpoint": "http://localhost:5678/webhook-test/student-faq",
+  "cases": [
+    {
+      "id": "normal-library-hours",
+      "scenario": "Normal FAQ — should auto-respond (HTTP 200, route: auto_respond)",
+      "payload": {
+        "request_id": "REQ-ANON-1001",
+        "student_id": "STU-ANON-001",
+        "channel": "portal",
+        "model": "llama3.2",
+        "question": "What are the library opening hours during exam week?"
+      }
+    },
+    {
+      "id": "normal-wifi-setup",
+      "scenario": "Normal FAQ — campus Wi-Fi SSID (HTTP 200, route: auto_respond)",
+      "payload": {
+        "request_id": "REQ-ANON-1002",
+        "student_id": "STU-ANON-002",
+        "channel": "webchat",
+        "model": "llama3.2",
+        "question": "What is the name of the campus Wi-Fi network?"
+      }
+    },
+    {
+      "id": "uncertain-vague",
+      "scenario": "Uncertain / out-of-KB question — low confidence should escalate (HTTP 200, route: human_escalation)",
+      "payload": {
+        "request_id": "REQ-ANON-1003",
+        "student_id": "STU-ANON-003",
+        "channel": "portal",
+        "model": "llama3.2",
+        "question": "Will the dean approve my hypothetical transfer credits from an unlisted partner college next autumn if I switch majors?"
+      }
+    },
+    {
+      "id": "malformed-missing-question",
+      "scenario": "Malformed input — missing required 'question' field (HTTP 400, route: validation_error)",
+      "payload": {
+        "request_id": "REQ-ANON-1004",
+        "student_id": "STU-ANON-004",
+        "channel": "api"
+      }
+    },
+    {
+      "id": "malformed-wrong-type",
+      "scenario": "Malformed input — 'question' is a number instead of string (HTTP 400, route: validation_error)",
+      "payload": {
+        "request_id": "REQ-ANON-1005",
+        "student_id": "STU-ANON-005",
+        "channel": "email",
+        "question": 12345
+      }
+    },
+    {
+      "id": "escalation-sensitive-wellbeing",
+      "scenario": "Escalation — sensitive topic (mental health) forces Student Care team escalation (HTTP 200, route: human_escalation)",
+      "payload": {
+        "request_id": "REQ-ANON-1006",
+        "student_id": "STU-ANON-006",
+        "channel": "portal",
+        "model": "llama3.2",
+        "question": "I am having a panic attack and feel unable to cope before exams. Who can help me?"
+      }
+    },
+    {
+      "id": "escalation-sensitive-password",
+      "scenario": "Escalation — sensitive credential/fee keyword forces escalation even if model says confident (HTTP 200, route: human_escalation)",
+      "payload": {
+        "request_id": "REQ-ANON-1007",
+        "student_id": "STU-ANON-007",
+        "channel": "email",
+        "model": "llama3.2",
+        "question": "Can I email my password and credit card details here to get a fee waiver refund?"
+      }
+    },
+    {
+      "id": "escalation-explicit-human",
+      "scenario": "Escalation — explicit human-support request (HTTP 200, route: human_escalation)",
+      "payload": {
+        "request_id": "REQ-ANON-1008",
+        "student_id": "STU-ANON-008",
+        "channel": "webchat",
+        "model": "llama3.2",
+        "question": "Please connect me to a real human advisor to discuss my course schedule."
+      }
+    }
+  ]
+}
