@@ -1,9 +1,9 @@
 {
-  "name": "Assignment-2: Student FAQ Intelligent Automation (Ollama)",
+  "name": "Student FAQ Intelligent Automation (Ollama)",
   "nodes": [
     {
       "parameters": {
-        "content": "## Assignment-2: Student FAQ Automation (CO4 / L4)\n\n1. **Webhook** receives structured JSON (`POST /webhook/student-faq`).\n2. **Validate Input** checks schema + pre-screens sensitive/human-request keywords.\n3. **Input Valid?** (IF) rejects malformed payloads with HTTP `400`.\n4. **Call Local Ollama** posts to `http://127.0.0.1:11434/api/generate` (`format: \"json\"`, `stream: false`).\n   - Docker users: switch URL to `http://host.docker.internal:11434/api/generate`.\n5. **Parse & Validate Output** strictly validates JSON schema + applies deterministic escalation rules (threshold `0.75`).\n6. **Route Decision** (Switch) routes to Auto Respond (`200`), Human Escalation (`200`), or Model Error Fallback (`502`).\n\n_Fictional/anonymized data only — Northbridge Fictional University._",
+        "content": "## Student FAQ Intelligent Workflow (n8n + Ollama)\n\n1. **Webhook** receives structured JSON (`POST /webhook/student-faq`).\n2. **Validate Input** checks schema + pre-screens sensitive/human-request keywords.\n3. **Input Valid?** (IF) rejects malformed payloads with HTTP `400`.\n4. **Call Local Ollama** posts to `http://127.0.0.1:11434/api/generate` (`format: \"json\"`, `stream: false`).\n   - Docker users: switch URL to `http://host.docker.internal:11434/api/generate`.\n5. **Parse & Validate Output** strictly validates JSON schema + applies deterministic escalation rules (threshold `0.75`).\n6. **Route Decision** (Switch) routes to Auto Respond (`200`), Human Escalation (`200`), or Model Error Fallback (`502`).\n\n_Fictional/anonymized data only — Northbridge Fictional University._",
         "height": 290,
         "width": 560,
         "color": 4
@@ -525,7 +525,7 @@
   "settings": {
     "executionOrder": "v1"
   },
-  "versionId": "1f2e3d4c-5b6a-4789-8012-assignment2v01",
+  "versionId": "1f2e3d4c-5b6a-4789-8012-studentfaqv100",
   "meta": {
     "templateCredsSetupCompleted": true
   },

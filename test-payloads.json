@@ -1,5 +1,5 @@
 {
-  "description": "Fictional/anonymized test payloads for Assignment-2 Student FAQ n8n workflow (Northbridge Fictional University).",
+  "description": "Fictional/anonymized test payloads for the Student FAQ n8n workflow (Northbridge Fictional University).",
   "endpoint": "http://localhost:5678/webhook/student-faq",
   "webhook_test_endpoint": "http://localhost:5678/webhook-test/student-faq",
   "cases": [

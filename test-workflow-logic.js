@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Zero-dependency verification harness for Assignment-2 n8n workflow.
+ * Zero-dependency verification harness for the Student FAQ n8n workflow.
  * 1. Validates workflow.json graph structure (nodes, IDs, connections, required node types).
  * 2. Executes the EXACT JavaScript code extracted from every Code node in workflow.json
  *    against fictional normal, uncertain, malformed-input, malformed-model, and escalation cases.
