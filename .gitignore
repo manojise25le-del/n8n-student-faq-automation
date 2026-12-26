@@ -1,6 +1,8 @@
+# Local environment and dependency ignores
 node_modules/
 .env
 .env.*
+!.env.example
 *.log
 .DS_Store
 Thumbs.db
